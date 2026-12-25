@@ -16,7 +16,7 @@ import { RedisCacheService } from "@/providers/cache/redis/redis-cache.service";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { InjectRepository } from "@nestjs/typeorm";
-import { DataSource, Repository } from "typeorm";
+import { DataSource, In, Repository } from "typeorm";
 
 /** What the rule is about. Part of the dedup key, so "cow missing" and "person at night" in one zone stay separate. */
 export function subjectOf(kind: string, p: any): string {
@@ -171,10 +171,19 @@ export class IncidentService {
     return { ...incident, events };
   }
 
+  /**
+   * Changes the status only if it is still one of `from`. When two people press the button at the
+   * same moment the database lets one of them win; the other gets 409 instead of a second event.
+   */
+  private async moveFrom(from: Incident["status"][], id: string, changes: Partial<Incident>) {
+    const result = await this.incidentRepository.update({ id, status: In(from) }, changes as any);
+    if (!result.affected) throw new ConflictException("Somebody else just changed this incident. Reload it.");
+  }
+
   async acknowledge(ctx: SiteContext, incidentId: string) {
     const incident = await this.findOrFail(ctx, incidentId);
     if (incident.status !== "open") throw new ConflictException(`Incident is already ${incident.status}`);
-    await this.incidentRepository.update({ id: incidentId }, { status: "acknowledged", acknowledgedBy: ctx.member.id, acknowledgedAt: new Date() });
+    await this.moveFrom(["open"], incidentId, { status: "acknowledged", acknowledgedBy: ctx.member.id, acknowledgedAt: new Date() });
     await this.addEvent(ctx, incidentId, "acknowledged");
     // somebody is on it: stop the escalation of its alert (no phone calls after this)
     if (incident.alertId) await this.alerts.acknowledge(incident.alertId, ctx.member.id, "app");
@@ -184,7 +193,7 @@ export class IncidentService {
   async resolve(ctx: SiteContext, incidentId: string, note?: string) {
     const incident = await this.findOrFail(ctx, incidentId);
     if (incident.status === "resolved" || incident.status === "false_alarm") throw new ConflictException(`Incident is already ${incident.status}`);
-    await this.incidentRepository.update({ id: incidentId }, { status: "resolved", resolvedBy: ctx.member.id, resolvedAt: new Date(), resolutionNote: note ?? null });
+    await this.moveFrom(["open", "acknowledged"], incidentId, { status: "resolved", resolvedBy: ctx.member.id, resolvedAt: new Date(), resolutionNote: note ?? null });
     await this.addEvent(ctx, incidentId, "resolved", { note });
     await this.resetRuleState(incident.ruleId);
     if (incident.alertId) await this.alerts.acknowledge(incident.alertId, ctx.member.id, "app");
@@ -195,7 +204,7 @@ export class IncidentService {
   async falseAlarm(ctx: SiteContext, incidentId: string, dto: FalseAlarmDto) {
     const incident = await this.findOrFail(ctx, incidentId);
     if (incident.status === "false_alarm") throw new ConflictException("Incident is already marked as a false alarm");
-    await this.incidentRepository.update({ id: incidentId }, { status: "false_alarm", falseAlarmReason: dto.reason, resolvedBy: ctx.member.id, resolvedAt: new Date(), resolutionNote: dto.note ?? null });
+    await this.moveFrom(["open", "acknowledged", "resolved"], incidentId, { status: "false_alarm", falseAlarmReason: dto.reason, resolvedBy: ctx.member.id, resolvedAt: new Date(), resolutionNote: dto.note ?? null });
     await this.addEvent(ctx, incidentId, "false_alarm", { reason: dto.reason });
     await this.resetRuleState(incident.ruleId);
     await this.feedbackRepository.insert({
@@ -214,7 +223,7 @@ export class IncidentService {
     const incident = await this.findOrFail(ctx, incidentId);
     if (incident.status === "open" || incident.status === "acknowledged") throw new ConflictException("Incident is not closed");
     try {
-      await this.incidentRepository.update({ id: incidentId }, { status: "open", falseAlarmReason: null, resolvedBy: null, resolvedAt: null });
+      await this.moveFrom(["resolved", "false_alarm"], incidentId, { status: "open", falseAlarmReason: null, resolvedBy: null, resolvedAt: null });
     } catch (error: any) {
       // the partial unique index: another open incident for the same thing already exists
       if (error?.code === "23505") throw new ConflictException("A newer open incident already covers this problem");
