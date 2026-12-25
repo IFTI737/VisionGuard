@@ -26,7 +26,6 @@ export class RuleService {
     @InjectRepository(Rule) private readonly ruleRepository: Repository<Rule>,
     @InjectRepository(ModelAssignment) private readonly assignmentRepository: Repository<ModelAssignment>,
     @InjectRepository(RuleTemplate) private readonly templateRepository: Repository<RuleTemplate>,
-    @InjectRepository(PackModel) private readonly packModelRepository: Repository<PackModel>,
     @InjectRepository(Zone) private readonly zoneRepository: Repository<Zone>,
     @InjectRepository(Camera) private readonly cameraRepository: Repository<Camera>,
     private readonly catalog: CatalogService,
@@ -92,8 +91,10 @@ export class RuleService {
    *  - which AI models this camera should run, from the site's packs
    */
   async provisionCamera(manager: EntityManager, siteId: string, cameraId: string, cameraName: string, userId: string) {
-    const { packIds } = await this.entitlement.forSite(siteId);
-    const templates = await this.templateRepository.find({ where: { packId: In(packIds.length ? packIds : NONE), kind: "device_health", autoProvision: true, status: "active" } });
+    // Everything here uses the caller's transaction. Asking the pool for a second connection
+    // could wait forever while other requests hold the rest and wait for this one.
+    const { packIds } = await this.entitlement.forSite(siteId, manager);
+    const templates = await manager.find(RuleTemplate, { where: { packId: In(packIds.length ? packIds : NONE), kind: "device_health", autoProvision: true, status: "active" } });
     for (const template of templates) {
       const rule = this.build(siteId, template, {}, userId);
       rule.cameraId = cameraId;
@@ -104,7 +105,7 @@ export class RuleService {
   }
 
   async syncModelAssignments(manager: EntityManager, siteId: string, cameraId: string, packIds: string[]) {
-    const packModels = await this.packModelRepository.find({ where: { packId: In(packIds.length ? packIds : NONE) } });
+    const packModels = await manager.find(PackModel, { where: { packId: In(packIds.length ? packIds : NONE) } });
     for (const modelId of new Set(packModels.map((pm) => pm.modelId)))
       await manager.createQueryBuilder().insert().into(ModelAssignment).values({ siteId, cameraId, modelId }).orIgnore().execute();
   }
@@ -161,10 +162,13 @@ export class RuleService {
   }
 
   async updateAssignment(ctx: SiteContext, id: string, dto: UpdateModelAssignmentDto) {
-    const result = await this.assignmentRepository.update({ id, siteId: ctx.site.id }, dto as any);
-    if (!result.affected) throw new NotFoundException("Model assignment not found");
+    const assignment = await this.assignmentRepository.findOne({ where: { id, siteId: ctx.site.id } });
+    if (!assignment) throw new NotFoundException("Model assignment not found");
+    // not merge(): confOverrides must be replaced as a whole, so a class can also be taken out of it
+    const changes = Object.fromEntries(Object.entries(dto).filter(([, value]) => value !== undefined));
+    const saved = await this.assignmentRepository.save(Object.assign(assignment, changes));
     this.events.emit(EVENTS.CONFIG_CHANGED, { siteId: ctx.site.id });
-    return this.assignmentRepository.findOneOrFail({ where: { id } });
+    return saved;
   }
 
   private async findOrFail(ctx: SiteContext, ruleId: string) {
