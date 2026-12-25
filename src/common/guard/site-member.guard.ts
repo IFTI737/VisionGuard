@@ -3,6 +3,7 @@ import { SiteAccessService } from "@/modules/site/site-access.service";
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -13,6 +14,8 @@ import {
  * the member's permissions and area scope on the request.
  * A site you are not a member of answers 404 (not 403), so nobody can find out
  * which site ids exist.
+ * A suspended site is closed for its members. Only GET /v1/sites/:siteId still
+ * answers, so the app can say why.
  */
 @Injectable()
 export class SiteMemberGuard implements CanActivate {
@@ -23,6 +26,9 @@ export class SiteMemberGuard implements CanActivate {
     const siteId = req.params.siteId as string;
     const access = await this.siteAccess.resolve(siteId, req.user!.id);
     if (!access) throw new NotFoundException("Site not found");
+    const readsTheSiteItself = req.method === "GET" && req.path.replace(/\/+$/, "").endsWith(`/sites/${siteId}`);
+    if (access.site.status === "suspended" && !readsTheSiteItself)
+      throw new ForbiddenException({ statusCode: 403, code: "site_suspended", message: "This site is suspended. Contact support." });
     req.site = access.site;
     req.member = access.member;
     req.permissions = access.permissions;

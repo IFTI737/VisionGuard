@@ -1,3 +1,4 @@
+import { EVENTS } from "@/common/constants/events";
 import { AuthUser } from "@/common/interfaces/auth-user.interface";
 import { PageQueryDto, paged } from "@/common/dto/page-query.dto";
 import { CustomPackDto, UpdateUserByAdminDto } from "@/modules/admin/dto/admin.dto";
@@ -15,6 +16,7 @@ import { RedisCacheService } from "@/providers/cache/redis/redis-cache.service";
 import { QUEUE } from "@/providers/queue/redis/queues";
 import { InjectQueue } from "@nestjs/bull";
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Queue } from "bull";
 import { DataSource, ILike, Repository } from "typeorm";
@@ -37,6 +39,7 @@ export class AdminService {
     private readonly redis: RedisCacheService,
     private readonly audit: AuditService,
     private readonly userService: UserService,
+    private readonly events: EventEmitter2,
   ) {}
 
   // ---------------- sites ----------------
@@ -72,6 +75,7 @@ export class AdminService {
   async setSiteStatus(staff: AuthUser, siteId: string, status: "active" | "suspended") {
     const result = await this.siteRepository.update({ id: siteId }, { status });
     if (!result.affected) throw new NotFoundException("Site not found");
+    this.events.emit(EVENTS.CONFIG_CHANGED, { siteId }); // the engine keeps the status in its cache: without this it goes on watching
     await this.audit.log({ siteId, actorKind: "staff", actorId: staff.id, action: `admin.site.${status === "suspended" ? "suspend" : "unsuspend"}`, entityType: "site", entityId: siteId });
     return this.siteRepository.findOneOrFail({ where: { id: siteId }, select: ["id", "name", "status"] });
   }
