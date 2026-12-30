@@ -72,6 +72,7 @@ export class AppGateway implements OnGatewayConnection {
   async subscribeSite(@ConnectedSocket() client: Socket, @MessageBody() body: { siteId: string }) {
     const access = await this.siteAccess.resolve(body?.siteId, client.data.userId);
     if (!access) return { error: "not_a_member" };
+    if (access.site.status === "suspended") return { error: "site_suspended" };
     await client.join(`site:${access.site.id}`);
     if (access.areaIds === null) await client.join(`full:${access.site.id}`);
     else for (const areaId of access.areaIds) await client.join(`area:${areaId}`);

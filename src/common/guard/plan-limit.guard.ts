@@ -4,7 +4,6 @@ import { EntitlementService } from "@/modules/billing/entitlement.service";
 import {
   CanActivate,
   ExecutionContext,
-  ForbiddenException,
   Injectable,
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
@@ -24,14 +23,7 @@ export class PlanLimitGuard implements CanActivate {
     );
     if (!resource) return true;
     const req: IRequest = context.switchToHttp().getRequest();
-    const check = await this.entitlement.checkLimit(req.site!.id, resource);
-    if (!check.allowed) {
-      throw new ForbiddenException({
-        statusCode: 403,
-        code: "plan_limit",
-        message: `Your plan (${check.plan}) allows ${check.limit} ${resource}. You already have ${check.used}.`,
-      });
-    }
+    await this.entitlement.assertLimit(req.site!.id, resource);
     return true;
   }
 }

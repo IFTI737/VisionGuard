@@ -2,6 +2,7 @@ import { randomToken, sha256 } from "@/common/helpers/crypto.helper";
 import { SiteContext } from "@/common/decorators/current-user.decorator";
 import { appConfig } from "@/config/app.config";
 import { AuditService } from "@/modules/audit/audit.service";
+import { EntitlementService } from "@/modules/billing/entitlement.service";
 import { CreateContactDto, InviteMemberDto, NotifyPrefsDto, UpdateMemberDto } from "@/modules/site/dto/site.dto";
 import { Area } from "@/modules/site/entities/area.entity";
 import { MemberAreaScope } from "@/modules/site/entities/member-area-scope.entity";
@@ -24,6 +25,7 @@ export class MemberService {
     private readonly dataSource: DataSource,
     private readonly mail: MailService,
     private readonly audit: AuditService,
+    private readonly entitlement: EntitlementService,
   ) {}
 
   async list(siteId: string) {
@@ -56,6 +58,7 @@ export class MemberService {
     const token = randomToken();
     try {
       const member = await this.dataSource.transaction(async (manager) => {
+        await this.entitlement.lockAndAssertLimit(manager, ctx.site.id, "members");
         const saved = await manager.save(
           manager.create(SiteMember, {
             siteId: ctx.site.id, userId, phone: dto.phone ?? null, role: dto.role, status: "invited",

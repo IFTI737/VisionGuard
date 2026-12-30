@@ -2,6 +2,7 @@ import { EVENTS } from "@/common/constants/events";
 import { SiteContext } from "@/common/decorators/current-user.decorator";
 import { AuditService } from "@/modules/audit/audit.service";
 import { CreateCameraDto, UpdateCameraDto } from "@/modules/camera/dto/camera.dto";
+import { EntitlementService } from "@/modules/billing/entitlement.service";
 import { Camera } from "@/modules/camera/entities/camera.entity";
 import { Zone } from "@/modules/camera/entities/zone.entity";
 import { RuleService } from "@/modules/rule/rule.service";
@@ -22,6 +23,7 @@ export class CameraService {
     private readonly dataSource: DataSource,
     private readonly events: EventEmitter2,
     private readonly audit: AuditService,
+    private readonly entitlement: EntitlementService,
   ) {}
 
   list(ctx: SiteContext, filter: { areaId?: string; status?: string }) {
@@ -40,6 +42,7 @@ export class CameraService {
     SiteAccessService.assertArea(ctx, dto.areaId);
     try {
       const camera = await this.dataSource.transaction(async (manager) => {
+        await this.entitlement.lockAndAssertLimit(manager, ctx.site.id, "cameras");
         const saved = await manager.save(
           manager.create(Camera, {
             siteId: ctx.site.id, // always from the URL the guard checked, never from the body

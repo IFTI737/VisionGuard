@@ -28,9 +28,9 @@ export class AreaService {
 
   async update(ctx: SiteContext, areaId: string, dto: UpdateAreaDto) {
     SiteAccessService.assertArea(ctx, areaId);
-    const result = await this.areaRepository.update({ id: areaId, siteId: ctx.site.id }, dto);
-    if (!result.affected) throw new NotFoundException("Area not found");
-    return this.areaRepository.findOneOrFail({ where: { id: areaId } });
+    const area = await this.areaRepository.findOne({ where: { id: areaId, siteId: ctx.site.id } });
+    if (!area) throw new NotFoundException("Area not found");
+    return this.areaRepository.save(this.areaRepository.merge(area, dto)); // an empty body changes nothing
   }
 
   async remove(ctx: SiteContext, areaId: string) {
